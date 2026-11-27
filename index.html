@@ -394,11 +394,12 @@
         </div>
       </div>
       <button class="btn btn-primary btn-full" style="margin-top:4px;" onclick="handleLogin()">Sign In</button>
+      <div id="loginMsg" style="display:none;margin-top:12px;padding:10px 12px;border-radius:10px;background:#fee2e2;color:#b91c1c;font-size:0.78rem;line-height:1.5;word-break:break-word;"></div>
     </div>
   </div>
 </div>
 
-<div style="position:fixed;bottom:10px;left:0;right:0;text-align:center;font-size:0.72rem;color:rgba(255,255,255,0.75);z-index:5;pointer-events:none;">© <script>document.write(new Date().getFullYear())</script> Information Technology Department, RNGPIT</div>
+<div style="position:fixed;bottom:10px;left:0;right:0;text-align:center;font-size:0.72rem;color:rgba(255,255,255,0.75);z-index:5;pointer-events:none;">© <script>document.write(new Date().getFullYear())</script> Information Technology Department, RNGPIT · Build v19.2</div>
 <!-- ═══════ FIRST LOGIN — SET NEW PASSWORD ═══════ -->
 <div id="firstLoginOverlay">
   <div class="first-login-card">
@@ -822,7 +823,6 @@
     <button class="modal-close" onclick="closeModal('resetPwdModal')">✕</button>
     <h3>🔑 Reset Faculty Password</h3>
     <input type="hidden" id="resetFacId">
-    <p style="font-size:0.82rem;color:var(--text2);margin-bottom:16px;">This sets a new temporary password. Faculty will be asked to create a new password on next login.</p>
     <p style="font-size:0.84rem;color:#475569;margin-bottom:14px;">A password-reset link will be emailed to this faculty member. They can set a new password from that email.</p>
     <div style="display:flex;gap:10px;justify-content:flex-end;">
       <button class="btn btn-outline" onclick="closeModal('resetPwdModal')">Cancel</button>
@@ -998,21 +998,29 @@ function setLoginTab(t){
   loginTab=t;
   document.querySelectorAll('.login-tab').forEach((el,i)=>el.classList.toggle('active',(i===0&&t==='faculty')||(i===1&&t==='admin')));
 }
+function loginMsg(t,ok){const m=document.getElementById('loginMsg');if(!m)return;m.style.display=t?'block':'none';m.innerHTML=t||'';m.style.background=ok?'#dbeafe':'#fee2e2';m.style.color=ok?'#1d4ed8':'#b91c1c';}
+window.addEventListener('error',e=>{if(!currentUser)loginMsg('⚠ Script error: '+e.message+' (line '+e.lineno+')');});
+window.addEventListener('unhandledrejection',e=>{if(!currentUser)loginMsg('⚠ '+((e.reason&&(e.reason.code||e.reason.message))||e.reason));});
 async function handleLogin(){
+  loginMsg('');
+  if(FB_CFG.apiKey.startsWith('PASTE')){loginMsg('⚠ Firebase config not set. Replace the PASTE_... values near the top of the script with your own.');return;}
   const email=document.getElementById('loginEmail').value.trim();
   const pwd=document.getElementById('loginPassword').value;
   if(!email||!pwd){showToast('Please fill all fields','error');return;}
-  authBusy=true;
+  authBusy=true;loginMsg('⏳ Step 1/3 — signing in…',1);
   try{const c=await auth.signInWithEmailAndPassword(email,pwd);await afterAuth(c.user,true);}
-  catch(e){showToast(authMsg(e),'error');}
+  catch(e){loginMsg('❌ '+authMsg(e)+(e.code?' <br><small>('+e.code+')</small>':''));}
   finally{authBusy=false;}
 }
 async function afterAuth(u,fromLogin){
-  const ud=await fs.collection('users').doc(u.uid).get();
-  if(!ud.exists){await auth.signOut();showToast('Account not set up — contact admin','error');return;}
+  let ud;loginMsg('⏳ Step 2/3 — checking your profile…',1);
+  try{ud=await fs.collection('users').doc(u.uid).get();}
+  catch(e){await auth.signOut();loginMsg('❌ Password OK, but the database refused access ('+(e.code||e.message)+'). Publish firestore.rules in Firestore → Rules.');return;}
+  if(!ud.exists){await auth.signOut();loginMsg('❌ Password OK, but no profile found. In Firestore create collection <b>users</b> with Document ID <b>'+u.uid+'</b> and fields role, name, email.');return;}
   const p=ud.data();
-  if(fromLogin&&((loginTab==='admin')!==(p.role==='admin'))){await auth.signOut();showToast(p.role==='admin'?'Use the Admin tab to sign in':'Use the Faculty tab to sign in','error');return;}
-  await startSync();
+  if(fromLogin&&((loginTab==='admin')!==(p.role==='admin'))){await auth.signOut();loginMsg('❌ '+(p.role==='admin'?'This is an admin account — click the Admin tab.':'This is a faculty account — click the Faculty tab.'));return;}
+  loginMsg('⏳ Step 3/3 — loading data…',1);
+  await Promise.race([startSync(),new Promise(r=>setTimeout(()=>{showToast('Slow connection to database — continuing','warning');r();},12000))]);
   let user={id:u.uid,name:p.name,email:u.email,role:p.role};
   if(p.role!=='admin'){
     const f=CACHE.faculties.find(x=>x.id===u.uid)||{};
@@ -1038,7 +1046,7 @@ async function completeFirstLogin(){
   loginAs({...pendingFirstLoginUser,mustChangePassword:false});
 }
 function loginAs(user){
-  currentUser=user;
+  currentUser=user;loginMsg('');
   document.getElementById('loginPage').style.display='none';
   document.getElementById('appShell').style.display='block';
   initApp();
@@ -2300,7 +2308,6 @@ function exportBillXLSX(){
     ['R.N.G. PATEL INSTITUTE OF TECHNOLOGY, BARDOLI'],
     ['Faculty Lecture Payment Bill  |  Period: '+label],
     ['Dept: IT  |  Program: BTech WP (IT)  |  Batch: 2025  |  Generated: '+now],
-    ['Dept: IT  |  Program: BTech WP (IT)  |  Generated: '+now],
     [],
     ['Sr.','Faculty Name','Valid Lectures','Total Duration (min)','Amount (Rs.)'],
     ...rows.map((r,i)=>[i+1, r.name, r.count, r.totalDur||0, r.count*rate]),
